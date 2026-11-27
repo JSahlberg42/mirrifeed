@@ -41,11 +41,36 @@ frontend/
   src/api.ts         typed client for the relative /api endpoints
   src/pages/, src/components/
   .env.example       dev-only settings (API proxy target)
+docker-compose.yml   full local stack (db, migrations, API, nginx + SPA)
+backend/Dockerfile, frontend/Dockerfile (+ frontend/docker/nginx.conf)
 deploy/
   nginx/mirrifeed.conf               proxy host site (static SPA + /api proxy + TLS)
   systemd/mirrifeed-backend.service  app host service unit
   postgres/init.sql                  role + database bootstrap
 ```
+
+## Quick start: full stack with Docker Compose
+
+To try the whole stack on one machine (Docker Engine with Compose v2):
+
+```bash
+docker compose up --build        # open http://localhost:8080
+docker compose logs -f backend   # API logs
+docker compose down              # stop; add -v to also delete the database and uploads
+```
+
+[`docker-compose.yml`](docker-compose.yml) mirrors the production layout:
+
+| Service | Image | Role |
+| --- | --- | --- |
+| `db` | `postgres:16-alpine` | PostgreSQL, data in the `pgdata` volume |
+| `migrate` | `backend/Dockerfile` | runs `npm run migrate:up` once, then exits |
+| `backend` | `backend/Dockerfile` | API on port 3000 (internal only), images in the `uploads` volume |
+| `frontend` | `frontend/Dockerfile` | nginx serving the built SPA and proxying `/api/` to `backend` ([config](frontend/docker/nginx.conf)) |
+
+Set `MIRRIFEED_PORT` to use a different host port, and `JWT_SECRET` to override the development
+secret. The credentials in the file are local-testing defaults; the auth cookie is not `Secure`
+because the stack runs over plain HTTP. For a database shell: `docker compose exec db psql -U mirrifeed`.
 
 ## Local development
 
@@ -209,8 +234,9 @@ sudo ufw allow from 10.0.0.10 to any port 3000 proto tcp
 ```
 
 **Containers:** the API is a plain `node dist/server.js` process configured only through
-environment variables, so it can also run in a container (`node:22-slim`, `npm ci && npm run build`,
-mount a volume at `UPLOAD_DIR`, `HOST=0.0.0.0`).
+environment variables, so it can also run from the image built by
+[`backend/Dockerfile`](backend/Dockerfile) (mount a volume at `UPLOAD_DIR`, run
+`npm run migrate:up` in the same image before starting).
 
 ### 3. Proxy host (frontend + nginx)
 

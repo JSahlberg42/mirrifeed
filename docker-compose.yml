@@ -1,0 +1,68 @@
+# Full mirriFeed stack for local testing: PostgreSQL + migrations + API + nginx/SPA.
+#
+#   docker compose up --build        # then open http://localhost:8080
+#   docker compose down              # stop (data is kept in volumes)
+#   docker compose down -v           # stop and delete database + uploads
+#
+# Not for production as-is: credentials and JWT secret below are development defaults.
+
+x-backend: &backend
+  build: ./backend
+  image: mirrifeed-backend:local
+  environment:
+    NODE_ENV: production
+    DATABASE_URL: postgres://mirrifeed:mirrifeed@db:5432/mirrifeed
+    JWT_SECRET: ${JWT_SECRET:-local-dev-only-secret-change-me-0123456789}
+    # Plain HTTP on localhost, so the auth cookie must not be Secure.
+    COOKIE_SECURE: "false"
+    # Trust X-Forwarded-For from the nginx container (Docker private networks).
+    TRUST_PROXY: uniquelocal
+    UPLOAD_DIR: /var/lib/mirrifeed/uploads
+    MAX_UPLOAD_MB: "10"
+    BCRYPT_ROUNDS: "10"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mirrifeed
+      POSTGRES_PASSWORD: mirrifeed
+      POSTGRES_DB: mirrifeed
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirrifeed -d mirrifeed"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    command: ["npm", "run", "migrate:up"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    volumes:
+      - uploads:/var/lib/mirrifeed/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    image: mirrifeed-frontend:local
+    restart: unless-stopped
+    ports:
+      - "${MIRRIFEED_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
