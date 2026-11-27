@@ -1,0 +1,47 @@
+# mirriFeed backend — systemd unit for the app host.
+#
+# Install:
+#   sudo cp deploy/systemd/mirrifeed-backend.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now mirrifeed-backend
+
+[Unit]
+Description=mirriFeed API (Node.js)
+Documentation=https://github.com/JSahlberg42/mirrifeed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mirrifeed
+Group=mirrifeed
+WorkingDirectory=/opt/mirrifeed/backend
+EnvironmentFile=/etc/mirrifeed/backend.env
+ExecStart=/usr/bin/node dist/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Creates /var/lib/mirrifeed owned by the service user (UPLOAD_DIR=/var/lib/mirrifeed/uploads).
+StateDirectory=mirrifeed
+StateDirectoryMode=0750
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+ReadWritePaths=/var/lib/mirrifeed
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
