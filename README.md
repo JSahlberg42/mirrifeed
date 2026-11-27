@@ -42,6 +42,7 @@ frontend/
   src/pages/, src/components/
   .env.example       dev-only settings (API proxy target)
 docker-compose.yml   full local stack (db, migrations, API, nginx + SPA)
+docker-compose.production.yml   production stack (HTTPS proxy required)
 backend/Dockerfile, frontend/Dockerfile (+ frontend/docker/nginx.conf)
 deploy/
   nginx/mirrifeed.conf               proxy host site (static SPA + /api proxy + TLS)
@@ -71,6 +72,39 @@ docker compose down              # stop; add -v to also delete the database and 
 Set `MIRRIFEED_PORT` to use a different host port, and `JWT_SECRET` to override the development
 secret. The credentials in the file are local-testing defaults; the auth cookie is not `Secure`
 because the stack runs over plain HTTP. For a database shell: `docker compose exec db psql -U mirrifeed`.
+
+## Production deployment with Docker Compose
+
+This single-host setup requires Docker Engine with Compose v2 and an HTTPS reverse proxy on the
+host. The Compose frontend listens on loopback by default; only the proxy should be able to reach
+it. The database and API have no published ports.
+
+```bash
+umask 077
+cp deploy/production.env.example .env
+# Edit .env: set POSTGRES_PASSWORD and JWT_SECRET to separate values from
+# `openssl rand -hex 32`. POSTGRES_PASSWORD must be URL-safe hex.
+docker compose -f docker-compose.production.yml up -d --build
+docker compose -f docker-compose.production.yml logs -f
+```
+
+Configure the HTTPS proxy to forward **all** paths to `http://127.0.0.1:8080` (or the address and
+port in `.env`), preserving the `Host` header. Terminate TLS at the proxy and permit request bodies
+of at least 12 MiB. The container nginx has a 12 MiB body limit, so `MAX_UPLOAD_MB` must not exceed
+10 without also changing that limit. Secure cookies require clients to use HTTPS.
+
+The container nginx overwrites forwarded client addresses with the proxy's address. Consequently,
+the backend's IP rate limits apply to all users collectively behind that proxy; enforce per-client
+limits at the HTTPS proxy as well. If the proxy is on another host, bind to a private interface and
+firewall the port so only that proxy can reach it. Never expose the plain HTTP port publicly.
+
+The `migrate` service applies migrations before the API starts. For upgrades, update the checkout
+and run the same `up -d --build` command. The `pgdata` and `uploads` named volumes persist across
+restarts and are separate from the local Compose stack; back up both together.
+`docker compose -f docker-compose.production.yml down` stops the stack without deleting them;
+adding `-v` deletes both. PostgreSQL initializes its password only
+when the data volume is first created: changing `.env` later does not change the database password;
+rotate it in PostgreSQL as well. Keep `.env` private and back it up securely.
 
 ## Local development
 

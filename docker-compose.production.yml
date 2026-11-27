@@ -1,0 +1,71 @@
+# Production stack: configure the root .env file before starting.
+name: mirrifeed-production
+
+x-backend: &backend
+  build: ./backend
+  image: mirrifeed-backend:production
+  environment:
+    NODE_ENV: production
+    HOST: 0.0.0.0
+    PORT: "3000"
+    DATABASE_URL: postgres://mirrifeed:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/mirrifeed
+    DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+    JWT_EXPIRES_IN_DAYS: ${JWT_EXPIRES_IN_DAYS:-7}
+    COOKIE_SECURE: "true"
+    TRUST_PROXY: uniquelocal
+    STORAGE_DRIVER: local
+    UPLOAD_DIR: /var/lib/mirrifeed/uploads
+    PUBLIC_UPLOAD_PATH: /api/uploads
+    MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-10}
+    IMAGE_MAX_DIMENSION: ${IMAGE_MAX_DIMENSION:-1600}
+    BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
+    RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+    AUTH_RATE_LIMIT_PER_15_MIN: ${AUTH_RATE_LIMIT_PER_15_MIN:-30}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mirrifeed
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: mirrifeed
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirrifeed -d mirrifeed"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    command: ["npm", "run", "migrate:up"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    volumes:
+      - uploads:/var/lib/mirrifeed/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    image: mirrifeed-frontend:production
+    restart: unless-stopped
+    ports:
+      - "${MIRRIFEED_BIND_ADDRESS:-127.0.0.1}:${MIRRIFEED_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
