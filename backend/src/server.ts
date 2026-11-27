@@ -1,0 +1,34 @@
+import fs from 'node:fs/promises';
+import { createApp } from './app.js';
+import { loadConfig } from './config.js';
+import { createPool } from './db.js';
+import { createStorage } from './storage/index.js';
+
+async function main() {
+  const config = loadConfig();
+  const db = createPool(config);
+  const storage = createStorage(config);
+  if (config.storageDriver === 'local') {
+    await fs.mkdir(config.uploadDir, { recursive: true });
+  }
+
+  const app = createApp({ config, db, storage });
+  const server = app.listen(config.port, config.host, () => {
+    console.log(`mirriFeed API listening on http://${config.host}:${config.port} (${config.env})`);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`${signal} received, shutting down`);
+    server.close(() => {
+      db.end().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
