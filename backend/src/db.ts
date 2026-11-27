@@ -9,10 +9,14 @@ export type Db = pg.Pool;
  * `?sslmode=verify-full&sslrootcert=/etc/ssl/certs/db-ca.pem`.
  */
 export function createPool(config: Pick<Config, 'databaseUrl' | 'databasePoolMax'>): Db {
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: config.databaseUrl,
     max: config.databasePoolMax,
   });
+  // Idle clients can lose their connection (DB restart, network blip); without a
+  // listener pg's 'error' event would crash the process.
+  pool.on('error', (err) => console.error('PostgreSQL idle client error:', err.message));
+  return pool;
 }
 
 export async function withTransaction<T>(db: Db, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {

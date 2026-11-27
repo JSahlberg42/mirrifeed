@@ -23,10 +23,10 @@ const loginSchema = z.object({
 });
 
 // Used to keep login timing constant when the user does not exist.
-const DUMMY_HASH = bcrypt.hashSync('mirrifeed-timing-dummy', 10);
 
 export function authRoutes({ config, db }: AppContext): Router {
   const router = Router();
+  const dummyHash = bcrypt.hashSync('mirrifeed-timing-dummy', config.bcryptRounds);
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: config.authRateLimitPer15Min,
@@ -66,7 +66,7 @@ export function authRoutes({ config, db }: AppContext): Router {
       [input.login],
     );
     const user = rows[0];
-    const ok = await bcrypt.compare(input.password, user?.password_hash ?? DUMMY_HASH);
+    const ok = await bcrypt.compare(input.password, user?.password_hash ?? dummyHash);
     if (!user || !ok) throw unauthorized('Invalid username/email or password');
     const token = signToken(config, user);
     setAuthCookie(res, config, token);

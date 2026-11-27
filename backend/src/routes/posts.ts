@@ -90,6 +90,8 @@ export function postRoutes({ config, db, storage }: AppContext): Router {
       });
     } catch (err) {
       await storage.delete(key);
+      // foreign_key_violation: the cat was deleted while the image was processed.
+      if ((err as { code?: string }).code === '23503') throw notFound('Cat not found');
       throw err;
     }
     res.status(201).json({ post: serializePost(storage, await getPost(postId, user.id)) });

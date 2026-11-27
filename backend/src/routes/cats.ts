@@ -3,6 +3,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { currentUser, requireAuth } from '../auth.js';
 import type { AppContext } from '../context.js';
+import { withTransaction } from '../db.js';
 import { forbidden, notFound } from '../lib/errors.js';
 import { processImage } from '../lib/images.js';
 import { paginate, paginationQuery } from '../lib/pagination.js';
@@ -95,16 +96,23 @@ export function catRoutes({ config, db, storage }: AppContext): Router {
     const removeAvatar = input.removeAvatar === 'true';
     const avatarKey = newAvatarKey ?? (removeAvatar ? null : cat.avatar_key);
 
-    await db.query(
-      `UPDATE cats SET name = $2, breed = $3, bio = $4, avatar_key = $5, updated_at = now() WHERE id = $1`,
+    const { rowCount } = await db.query(
+      `UPDATE cats SET name = $2, breed = $3, bio = $4, avatar_key = $5, updated_at = now()
+       WHERE id = $1 AND owner_id = $6`,
       [
         cat.id,
         input.name ?? cat.name,
         input.breed !== undefined ? input.breed : cat.breed,
         input.bio !== undefined ? input.bio : cat.bio,
         avatarKey,
+        cat.owner_id,
       ],
     );
+    if (!rowCount) {
+      // Deleted concurrently.
+      if (newAvatarKey) await storage.delete(newAvatarKey);
+      throw notFound('Cat not found');
+    }
     if (cat.avatar_key && cat.avatar_key !== avatarKey) await storage.delete(cat.avatar_key);
     const updated = await findCat(db, cat.id);
     res.json({ cat: serializeCat(storage, updated!) });
@@ -112,13 +120,23 @@ export function catRoutes({ config, db, storage }: AppContext): Router {
 
   router.delete('/:id', requireAuth, async (req, res) => {
     const cat = await loadOwnedCat(req);
-    const { rows } = await db.query<{ image_key: string }>(
-      'SELECT image_key FROM posts WHERE cat_id = $1',
-      [cat.id],
-    );
-    await db.query('DELETE FROM cats WHERE id = $1', [cat.id]);
-    const keys = rows.map((r) => r.image_key);
-    if (cat.avatar_key) keys.push(cat.avatar_key);
+    // Lock the cat row first so no post can be added (FK share lock) between collecting
+    // image keys and deleting; then delete files only after the commit succeeded.
+    const keys = await withTransaction(db, async (client) => {
+      const locked = await client.query<{ avatar_key: string | null }>(
+        'SELECT avatar_key FROM cats WHERE id = $1 AND owner_id = $2 FOR UPDATE',
+        [cat.id, cat.owner_id],
+      );
+      if (!locked.rowCount) throw notFound('Cat not found');
+      const posts = await client.query<{ image_key: string }>(
+        'DELETE FROM posts WHERE cat_id = $1 RETURNING image_key',
+        [cat.id],
+      );
+      await client.query('DELETE FROM cats WHERE id = $1', [cat.id]);
+      const result = posts.rows.map((r) => r.image_key);
+      if (locked.rows[0].avatar_key) result.push(locked.rows[0].avatar_key);
+      return result;
+    });
     await Promise.all(keys.map((key) => storage.delete(key)));
     res.status(204).end();
   });
