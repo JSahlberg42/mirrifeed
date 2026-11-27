@@ -14,7 +14,7 @@
     "migrate:create": "npm run migrate -- create",
     "test": "vitest run"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "dependencies": {
     "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",

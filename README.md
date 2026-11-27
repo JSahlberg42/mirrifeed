@@ -319,4 +319,4 @@ change without migrating rows. To use S3, MinIO, Garage, R2 etc.:
 
 ## License
 
-MIT – see [LICENSE](LICENSE).
+GNU General Public License v3.0 – see [LICENSE](LICENSE).
