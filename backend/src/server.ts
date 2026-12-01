@@ -28,7 +28,7 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+main().catch((_err) => {
+  console.error('Application failed to start due to configuration or initialization error.');
   process.exit(1);
 });
