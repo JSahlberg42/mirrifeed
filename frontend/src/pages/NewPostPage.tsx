@@ -1,12 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, errorMessage, type Cat } from '../api.ts'
+
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const MAX_PREVIEW_DIM = 1024
 
 export default function NewPostPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [cats, setCats] = useState<Cat[] | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [previewFile, setPreviewFile] = useState<File | null>(null)
+  const [previewReady, setPreviewReady] = useState(false)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -17,9 +22,33 @@ export default function NewPostPage() {
       .catch((err) => setError(errorMessage(err)))
   }, [])
 
-  useEffect(() => () => {
-    if (preview) URL.revokeObjectURL(preview)
-  }, [preview])
+  useEffect(() => {
+    if (!previewFile) return
+    let cancelled = false
+    createImageBitmap(previewFile)
+      .then((bitmap) => {
+        if (cancelled) {
+          bitmap.close()
+          return
+        }
+        const canvas = canvasRef.current
+        if (canvas) {
+          const scale = Math.min(1, MAX_PREVIEW_DIM / Math.max(bitmap.width, bitmap.height, 1))
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+          const ctx = canvas.getContext('2d')
+          ctx?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+          setPreviewReady(true)
+        }
+        bitmap.close()
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewReady(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [previewFile])
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -70,11 +99,31 @@ export default function NewPostPage() {
           required
           onChange={(e) => {
             const file = e.target.files?.[0]
-            setPreview(file ? URL.createObjectURL(file) : null)
+            if (!file) {
+              setPreviewFile(null)
+              return
+            }
+            if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+              setPreviewFile(null)
+              setError('Please choose a JPEG, PNG, or WebP image.')
+              e.target.value = ''
+              return
+            }
+            setError(null)
+            setPreviewReady(false)
+            setPreviewFile(file)
           }}
         />
       </label>
-      {preview && <img className="preview" src={preview} alt="Selected photo preview" />}
+      {previewFile && (
+        <canvas
+          ref={canvasRef}
+          className="preview"
+          role="img"
+          aria-label="Selected photo preview"
+          hidden={!previewReady}
+        />
+      )}
       <label>
         Caption
         <textarea name="caption" maxLength={2200} rows={3} placeholder="Peak #loaf performance" />

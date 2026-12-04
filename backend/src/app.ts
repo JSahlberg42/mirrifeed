@@ -50,11 +50,6 @@ export function createApp(ctx: AppContext): express.Express {
     );
   }
 
-  api.get('/health', async (_req, res) => {
-    await db.query('SELECT 1');
-    res.json({ status: 'ok' });
-  });
-
   api.use(
     rateLimit({
       windowMs: 60 * 1000,
@@ -64,6 +59,11 @@ export function createApp(ctx: AppContext): express.Express {
       message: { error: 'Too many requests, please slow down', code: 'rate_limited' },
     }),
   );
+
+  api.get('/health', async (_req, res) => {
+    await db.query('SELECT 1');
+    res.json({ status: 'ok' });
+  });
   api.use(express.json({ limit: '100kb' }));
   api.use(cookieParser());
   api.use(authenticate(config));

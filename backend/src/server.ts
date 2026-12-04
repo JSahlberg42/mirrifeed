@@ -14,7 +14,21 @@ async function main() {
 
   const app = createApp({ config, db, storage });
   const server = app.listen(config.port, config.host, () => {
-    console.log(`mirriFeed API listening on http://${config.host}:${config.port} (${config.env})`);
+    const addr = server.address();
+    let location = 'configured address';
+    if (typeof addr === 'string') {
+      location = addr;
+    } else if (addr) {
+      const host = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address;
+      location = `http://${host}:${addr.port}`;
+    }
+    const mode =
+      config.env === 'production'
+        ? 'production'
+        : config.env === 'test'
+          ? 'test'
+          : 'development';
+    console.log(`mirriFeed API listening on ${location} (${mode})`);
   });
 
   const shutdown = (signal: string) => {

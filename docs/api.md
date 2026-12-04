@@ -50,7 +50,7 @@ Rate limits emit standard [`RateLimit` draft-8 headers](https://datatracker.ietf
 
 | Scope | Window | Default limit | Env variable |
 | --- | --- | --- | --- |
-| All `/api/*` routes (except `/api/health` and `/api/uploads`) | 1 minute | 300 requests | `RATE_LIMIT_PER_MINUTE` |
+| All `/api/*` routes (except `/api/uploads`) | 1 minute | 300 requests | `RATE_LIMIT_PER_MINUTE` |
 | `POST /api/auth/register` and `POST /api/auth/login` | 15 minutes | 30 requests | `AUTH_RATE_LIMIT_PER_15_MIN` |
 
 Exceeding a limit returns `429 Too Many Requests` with `code: "rate_limited"`.

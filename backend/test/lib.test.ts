@@ -253,4 +253,21 @@ describe('single-container SPA serving & CSP', () => {
       await fs.rm(staticDir, { recursive: true, force: true });
     }
   });
+
+  it('rate-limits /api/health', async () => {
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://localhost/db',
+      JWT_SECRET: 'x'.repeat(32),
+      RATE_LIMIT_PER_MINUTE: '2',
+    });
+    const fakeDb = { query: async () => ({ rows: [] }) } as unknown as Db;
+    const app = createApp({ config, db: fakeDb, storage: createStorage(config) });
+
+    expect((await request(app).get('/api/health')).status).toBe(200);
+    expect((await request(app).get('/api/health')).status).toBe(200);
+    const limited = await request(app).get('/api/health');
+    expect(limited.status).toBe(429);
+    expect(limited.body).toEqual({ error: 'Too many requests, please slow down', code: 'rate_limited' });
+  });
 });
