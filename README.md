@@ -29,8 +29,8 @@ Built with a **same-origin architecture** (zero CORS configuration, no API domai
 - **Chronological Feed & Tags** — Keyset-paginated feed with automatic `#hashtag` extraction from captions, tag normalization, popular tag chips, and tag-filtered views.
 - **Purrs & Comments** — One-tap Purr reaction toggle with live counts, plus chronological comments (create, paginate, delete your own).
 - **Hardened Authentication** — Username or email login with `bcrypt` hashing, constant-time dummy-hash checks against user enumeration, HS256 JWTs in `HttpOnly` / `SameSite=Lax` cookies (plus `Authorization: Bearer` support for API clients), Helmet headers, and dual-tier rate limiting.
-- **Pluggable Media Storage** — Works out of the box on local disk with atomic writes and path-traversal protection, behind a clean `StorageAdapter` interface ready for S3, MinIO, or Cloudflare R2.
-- **Deploy Anywhere** — Ships with both single-host Docker Compose stacks (local & production) and multi-host Linux templates (Nginx, hardened systemd unit, PostgreSQL init script).
+- **Pluggable Media Storage** — Built-in support for both **local disk** (`STORAGE_DRIVER=local`, atomic writes + path-traversal protection) and **S3-compatible object storage** (`STORAGE_DRIVER=s3` — AWS S3, Cloudflare R2, Google Cloud Storage S3-interop, and MinIO).
+- **Deploy Anywhere** — Ships with a single-container **GCP Cloud Run** image (`Dockerfile`), single-host **Docker Compose** stacks (local & production), and **multi-host Linux** templates (Nginx, hardened systemd unit, PostgreSQL init script).
 
 ## Tech Stack
 
@@ -80,6 +80,9 @@ docker compose logs -f backend            # follow API logs
 docker compose exec db psql -U mirrifeed  # PostgreSQL shell
 docker compose down                       # stop (preserves database & uploads)
 docker compose down -v                    # stop and wipe database + uploads
+
+# Or test S3 storage locally with bundled MinIO (console at http://localhost:9001):
+docker compose -f docker-compose.yml -f docker-compose.s3.yml up --build
 ```
 
 > [!NOTE]
@@ -121,7 +124,7 @@ See the **[Local Development & Testing Guide](docs/development.md)** for full in
 
 ## Production Deployment
 
-mirriFeed ships with two production-ready deployment paths (both covered step-by-step in **[docs/deployment.md](docs/deployment.md)**):
+mirriFeed ships with three production-ready deployment paths (all covered step-by-step in **[docs/deployment.md](docs/deployment.md)**):
 
 1. **Single-host Docker Compose** ([`docker-compose.production.yml`](docker-compose.production.yml)):
    ```bash
@@ -135,6 +138,9 @@ mirriFeed ships with two production-ready deployment paths (both covered step-by
 2. **Multi-host Linux** ([`deploy/`](deploy/README.md)):
    Separates the Nginx + static SPA proxy host, the systemd-hardened Node.js app host, and an external PostgreSQL server over a private network.
 
+3. **GCP Cloud Run (Single Container + External PostgreSQL + S3)** ([`Dockerfile`](Dockerfile)):
+   Packages the React SPA and Express API into one stateless container (`STATIC_DIR=/app/public`, `PORT=8080`, `STORAGE_DRIVER=s3`) paired with any external PostgreSQL (Neon, Supabase, Aiven, or Cloud SQL) and an S3-compatible bucket (Cloudflare R2, GCS S3-interop, or AWS S3).
+
 ## Repository Layout
 
 ```text
@@ -143,7 +149,9 @@ mirrifeed/
 ├── frontend/                     React + TypeScript + Vite SPA (see frontend/README.md)
 ├── deploy/                       Nginx, systemd, PostgreSQL & production env templates
 ├── docs/                         API, architecture, configuration, development & deployment docs
+├── Dockerfile                    All-in-one single container (SPA + API) for Cloud Run / PaaS
 ├── docker-compose.yml            Local full-stack Compose setup
+├── docker-compose.s3.yml         Optional MinIO override for local S3 testing
 └── docker-compose.production.yml Single-host production Compose setup
 ```
 

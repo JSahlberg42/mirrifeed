@@ -1,13 +1,14 @@
 # Production Deployment Guide
 
-mirriFeed supports two first-class production topologies:
+mirriFeed supports three first-class production topologies:
 
 | Topology | Best for | Components |
 | --- | --- | --- |
 | **[Option A: Docker Compose (Single Host)](#option-a-docker-compose-single-host)** | Fast self-hosting on a single VPS or homelab server | `docker-compose.production.yml` + host HTTPS reverse proxy |
 | **[Option B: Multi-Host Linux](#option-b-multi-host-linux-nginx--systemd--postgresql)** | Dedicated proxy, app, and managed/external PostgreSQL hosts | `deploy/nginx`, `deploy/systemd`, `deploy/postgres` |
+| **[Option C: GCP Cloud Run (Single Container)](#option-c-gcp-cloud-run-single-container--external-postgresql--s3)** | Serverless, scale-to-zero hosting with zero server maintenance | Root `Dockerfile` (SPA + API) + external PostgreSQL + S3/R2/GCS |
 
-Both topologies follow the same security principle: **terminate TLS at an external reverse proxy** and never expose the plain-HTTP app or PostgreSQL publicly.
+All topologies follow the same security principle: **terminate TLS in front of the app** (`COOKIE_SECURE=true`) and never expose plain HTTP or PostgreSQL publicly.
 
 ---
 
@@ -36,6 +37,9 @@ openssl rand -hex 32   # use for JWT_SECRET
 ```
 
 Keep `.env` private (`chmod 600 .env`) and back it up securely.
+
+> [!TIP]
+> **Using S3-compatible storage with Docker Compose:** `docker-compose.production.yml` defaults to `STORAGE_DRIVER=local` (persisted in the `uploads` volume), and also forwards `STORAGE_DRIVER` and all `S3_*` variables from `.env` (see [`deploy/production.env.example`](../deploy/production.env.example)). Set `STORAGE_DRIVER=s3` and your bucket settings in `.env` to store media in AWS S3, Cloudflare R2, GCS, or MinIO instead of local disk.
 
 ### 2. Start the stack
 
@@ -267,14 +271,120 @@ sudo rsync -a --delete dist/ /var/www/mirrifeed/
 
 ---
 
+## Option C: GCP Cloud Run (Single Container + External PostgreSQL + S3)
+
+The root [`Dockerfile`](../Dockerfile) packages **both the compiled React SPA and the Express API into a single stateless container** (`STATIC_DIR=/app/public`, `PORT=8080`, `TRUST_PROXY=1`). Because Cloud Run's local filesystem is ephemeral and not shared across instances, pair it with an **external PostgreSQL** database and **S3-compatible object storage** (`STORAGE_DRIVER=s3`).
+
+### Prerequisites
+
+1. **External PostgreSQL (14+):** Any managed PostgreSQL reachable over TLS (`?sslmode=require`) works out of the box — including free-tier serverless providers (**Neon**, **Supabase**, **Aiven**) or **GCP Cloud SQL**.
+2. **S3-compatible object storage bucket** with **public read access** configured for serving uploaded images:
+   - **Cloudflare R2** (generous free tier, zero egress fees) — enable a custom domain or `r2.dev` public URL, and create an R2 API token (`S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`).
+   - **Google Cloud Storage (S3 interoperability)** — create a public-read bucket, enable Interoperability in Cloud Storage settings, generate an HMAC key, and set `S3_ENDPOINT=https://storage.googleapis.com`, `S3_REGION=auto`, `S3_FORCE_PATH_STYLE=true`, `S3_PUBLIC_URL=https://storage.googleapis.com/<bucket>`.
+   - **AWS S3** — create a bucket behind CloudFront (or public read policy), omit `S3_ENDPOINT`, and set `S3_REGION` and `S3_PUBLIC_URL`.
+3. **Google Cloud CLI (`gcloud`)** authenticated with Cloud Run, Artifact Registry, Cloud Build, and Secret Manager enabled.
+
+### 1. Build and push the all-in-one container image
+
+```bash
+export PROJECT_ID="your-gcp-project-id"
+export REGION="europe-north1"
+export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/mirrifeed/app:latest"
+
+# One-time: create an Artifact Registry repository
+gcloud artifacts repositories create mirrifeed \
+  --repository-format=docker \
+  --location="${REGION}"
+
+# Build the root Dockerfile (frontend + backend in one container) and push
+gcloud builds submit --tag "${IMAGE}" .
+```
+
+### 2. Store secrets in Secret Manager
+
+Store sensitive credentials in Secret Manager rather than plaintext environment variables:
+
+```bash
+printf '%s' "postgres://user:pass@host:5432/mirrifeed?sslmode=require" \
+  | gcloud secrets create mirrifeed-database-url --data-file=-
+
+openssl rand -hex 32 | tr -d '\n' \
+  | gcloud secrets create mirrifeed-jwt-secret --data-file=-
+
+printf '%s' "YOUR_S3_ACCESS_KEY_ID" \
+  | gcloud secrets create mirrifeed-s3-access-key-id --data-file=-
+
+printf '%s' "YOUR_S3_SECRET_ACCESS_KEY" \
+  | gcloud secrets create mirrifeed-s3-secret-access-key --data-file=-
+```
+
+Grant your Cloud Run runtime service account the `roles/secretmanager.secretAccessor` role on those secrets.
+
+### 3. Run database migrations via a Cloud Run Job
+
+The all-in-one image includes `migrations/` and `node-pg-migrate`, so you can run migrations cleanly as a Cloud Run Job before deploying (and before every upgrade):
+
+```bash
+gcloud run jobs create mirrifeed-migrate \
+  --image="${IMAGE}" \
+  --region="${REGION}" \
+  --command="npm" \
+  --args="run,migrate:up" \
+  --set-secrets="DATABASE_URL=mirrifeed-database-url:latest" \
+  --max-retries=1
+
+gcloud run jobs execute mirrifeed-migrate --region="${REGION}" --wait
+```
+
+### 4. Deploy the Cloud Run Service
+
+Example using **Cloudflare R2** (adjust `S3_ENDPOINT`, `S3_REGION`, `S3_FORCE_PATH_STYLE`, and `S3_PUBLIC_URL` for GCS or AWS S3 — see [Configuration Reference](configuration.md#s3-compatible-storage-variables-storage_drivers3)):
+
+```bash
+gcloud run deploy mirrifeed \
+  --image="${IMAGE}" \
+  --region="${REGION}" \
+  --platform=managed \
+  --allow-unauthenticated \
+  --port=8080 \
+  --memory=512Mi \
+  --cpu=1 \
+  --min-instances=0 \
+  --max-instances=5 \
+  --set-env-vars="NODE_ENV=production,COOKIE_SECURE=true,TRUST_PROXY=1,STORAGE_DRIVER=s3,S3_BUCKET=mirrifeed-media,S3_REGION=auto,S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com,S3_PUBLIC_URL=https://media.example.com,S3_FORCE_PATH_STYLE=false,DATABASE_POOL_MAX=5" \
+  --set-secrets="DATABASE_URL=mirrifeed-database-url:latest,JWT_SECRET=mirrifeed-jwt-secret:latest,S3_ACCESS_KEY_ID=mirrifeed-s3-access-key-id:latest,S3_SECRET_ACCESS_KEY=mirrifeed-s3-secret-access-key:latest"
+```
+
+> [!TIP]
+> **Database connection pools on serverless:** Keep `DATABASE_POOL_MAX` modest (e.g., `5`) and cap `--max-instances` so `max-instances × DATABASE_POOL_MAX` stays safely below your PostgreSQL provider's connection limit (or use your provider's built-in PgBouncer pooler URL for `DATABASE_URL` and the direct connection URL for the migration job).
+
+### 5. Operational Notes & Upgrades (Cloud Run)
+
+- **HTTPS & cookies:** Cloud Run enforces HTTPS automatically via Google Front End, so `COOKIE_SECURE=true` and `TRUST_PROXY=1` work out of the box.
+- **Upload limit:** Cloud Run's HTTP/1.1 request body limit is **32 MiB**, which comfortably accommodates the default `MAX_UPLOAD_MB=10`.
+- **Content Security Policy:** Express automatically includes the origin of `S3_PUBLIC_URL` (plus `blob:` for local file previews) in Helmet's `Content-Security-Policy` `img-src` directive.
+- **Rate limiting:** Express's built-in rate limiter uses an in-memory store per Cloud Run instance. For strict global rate limiting across multiple instances, place **Cloud Armor** in front of Cloud Run (via an External Application Load Balancer) or configure edge rate limits on Cloudflare.
+- **Health probes:** Configure Cloud Run startup/liveness HTTP probes on `/api/health` (port `8080`) if desired.
+- **Upgrading to a new release:**
+  ```bash
+  git pull
+  gcloud builds submit --tag "${IMAGE}" .
+  gcloud run jobs update mirrifeed-migrate --image="${IMAGE}" --region="${REGION}"
+  gcloud run jobs execute mirrifeed-migrate --region="${REGION}" --wait
+  gcloud run deploy mirrifeed --image="${IMAGE}" --region="${REGION}"
+  ```
+
+---
+
 ## Pre-Launch Checklist
 
 - [ ] `JWT_SECRET` is a unique, cryptographically random string of at least 32 characters.
 - [ ] `COOKIE_SECURE=true` and all public traffic is served over HTTPS.
-- [ ] `TRUST_PROXY` matches your exact proxy topology (never left wide open if directly reachable).
-- [ ] PostgreSQL and backend port `3000` are unreachable from the public internet.
+- [ ] `TRUST_PROXY` matches your exact proxy topology (`1` on Cloud Run, proxy IP on Linux, never wide open if directly reachable).
+- [ ] PostgreSQL and (in non-Cloud-Run setups) backend port `3000` are unreachable from the public internet.
 - [ ] Reverse proxy body limit (`client_max_body_size`) is at least `MAX_UPLOAD_MB + 2` MiB.
-- [ ] Automated backups cover **both** PostgreSQL and `UPLOAD_DIR` (or your S3 bucket).
+- [ ] When using `STORAGE_DRIVER=s3`, bucket public read access is configured for `S3_PUBLIC_URL` and static keys are stored in a secrets manager.
+- [ ] Automated backups cover **both** PostgreSQL and `UPLOAD_DIR` (or bucket versioning/replication on S3).
 
 ---
 
@@ -284,6 +394,8 @@ sudo rsync -a --delete dist/ /var/www/mirrifeed/
 | --- | --- |
 | Login succeeds (`200`), then immediately appears logged out | `COOKIE_SECURE=true` while accessing over plain `http://`. Terminate TLS at the reverse proxy or set `COOKIE_SECURE=false` for local HTTP-only testing. |
 | Image upload fails with `413 Request Entity Too Large` | Reverse proxy `client_max_body_size` (or container nginx `12m` limit) is smaller than the uploaded image + multipart overhead. |
+| Uploaded S3 images return `403` / fail to load in browser | Verify your bucket allows public `GET` at `S3_PUBLIC_URL`, and confirm `S3_PUBLIC_URL` matches the exact host browsers fetch from (its origin is automatically added to CSP `img-src`). |
+| S3 upload fails with `403 SignatureDoesNotMatch` or DNS error | For MinIO, Garage, or GCS S3-interop, set `S3_FORCE_PATH_STYLE=true` and verify `S3_ENDPOINT` and `S3_REGION` match your provider. |
 | All users hit `429 Too Many Requests` at once | `TRUST_PROXY` is misconfigured or requests pass through the container nginx without host-level per-IP rate limiting. Check `TRUST_PROXY` and proxy `X-Forwarded-For` headers. |
 | Backend fails to start with database authentication error after editing `.env` | PostgreSQL only sets `POSTGRES_PASSWORD` on first volume creation. Rotate the password in PostgreSQL to match `.env`. |
-| Backend refuses to start with `Invalid configuration` | Missing `DATABASE_URL` or `JWT_SECRET` (< 32 chars). Verify `/etc/mirrifeed/backend.env` or `.env`. |
+| Backend refuses to start with `Invalid configuration` | Missing `DATABASE_URL`, `JWT_SECRET` (< 32 chars), or required `S3_*` variables when `STORAGE_DRIVER=s3`. Check your env file or Cloud Run secrets. |

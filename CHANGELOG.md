@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Dedicated documentation suite under `docs/` covering the REST API, architecture, configuration, local development, and production deployment.
+- Built-in S3-compatible object storage driver (`STORAGE_DRIVER=s3` via `@aws-sdk/client-s3`), supporting AWS S3, Cloudflare R2, Google Cloud Storage S3 interoperability, and MinIO (`S3_BUCKET`, `S3_REGION`, `S3_PUBLIC_URL`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `S3_KEY_PREFIX`).
+- Docker Compose S3 support: `STORAGE_DRIVER` and `S3_*` pass-through in `docker-compose.yml` and `docker-compose.production.yml`, plus an optional `docker-compose.s3.yml` MinIO override for local offline S3 testing.
+- Single-container Cloud Run / PaaS support: optional Express static SPA serving (`STATIC_DIR`), automatic CSP `img-src` allowlisting for `S3_PUBLIC_URL` and `blob:` upload previews, root all-in-one `Dockerfile`, and root `.dockerignore`.
+- Dedicated documentation suite under `docs/` covering the REST API, architecture, configuration, local development, and production deployment (including GCP Cloud Run + external PostgreSQL + S3).
 - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running backend typechecks, unit tests, PostgreSQL integration tests, frontend linting/builds, and Docker image verification.
 - Open-source community files: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, `.editorconfig`, `backend/README.md`, issue forms, and a pull request template.
 

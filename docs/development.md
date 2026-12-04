@@ -34,6 +34,24 @@ docker compose down -v           # stop containers and wipe database + uploads
 
 Set `MIRRIFEED_PORT=9090` to bind a different host port, or `JWT_SECRET=...` to override the local default secret.
 
+### Testing S3 storage locally with Docker Compose (MinIO)
+
+To test `STORAGE_DRIVER=s3` completely offline, layer [`docker-compose.s3.yml`](../docker-compose.s3.yml) on top of the base stack:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.s3.yml up --build
+```
+
+This adds a local **MinIO** container (`http://localhost:9000` API, `http://localhost:9001` web console with `minioadmin` / `minioadmin`), automatically creates a public `mirrifeed` bucket via `minio-init`, and points the `backend` container at MinIO (`S3_ENDPOINT=http://minio:9000`, `S3_PUBLIC_URL=http://localhost:9000/mirrifeed`).
+
+To tear down and wipe the MinIO bucket volume as well:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.s3.yml down -v
+```
+
+Alternatively, `docker-compose.yml` forwards `STORAGE_DRIVER` and all `S3_*` environment variables, so you can also point the local stack at an external S3/R2/GCS test bucket without running MinIO.
+
 ---
 
 ## Option 2: Native Hot-Reload Development
@@ -165,11 +183,12 @@ backend/
 │   │   ├── queries.ts   Shared SQL queries (CAT_SELECT, findPosts)
 │   │   └── serializers.ts DB row → camelCase JSON serializers
 │   └── storage/
-│       ├── types.ts     StorageAdapter interface
+│       ├── types.ts     StorageAdapter interface & storage key validation
 │       ├── local.ts     LocalDiskStorage (atomic writes + traversal checks)
+│       ├── s3.ts        S3Storage (AWS S3, Cloudflare R2, GCS S3-interop, MinIO)
 │       └── index.ts     Storage factory
 └── test/
-    ├── lib.test.ts      Unit tests (tags, pagination, config, sharp, local storage)
+    ├── lib.test.ts      Unit tests (tags, pagination, config, sharp, local/S3 storage, SPA/CSP)
     └── api.test.ts      End-to-end Supertest + PostgreSQL API integration tests
 ```
 

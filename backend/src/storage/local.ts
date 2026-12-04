@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { StorageAdapter } from './types.js';
-
-const KEY_PATTERN = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$/i;
+import { assertValidStorageKey, type StorageAdapter } from './types.js';
 
 export class LocalDiskStorage implements StorageAdapter {
   constructor(
@@ -11,9 +9,7 @@ export class LocalDiskStorage implements StorageAdapter {
   ) {}
 
   private resolve(key: string): string {
-    if (!KEY_PATTERN.test(key)) {
-      throw new Error(`Invalid storage key: ${key}`);
-    }
+    assertValidStorageKey(key);
     const fullPath = path.resolve(this.rootDir, key);
     if (!fullPath.startsWith(path.resolve(this.rootDir) + path.sep)) {
       throw new Error(`Invalid storage key: ${key}`);
@@ -34,6 +30,7 @@ export class LocalDiskStorage implements StorageAdapter {
   }
 
   publicUrl(key: string): string {
+    assertValidStorageKey(key);
     return `${this.publicBasePath}/${key}`;
   }
 }

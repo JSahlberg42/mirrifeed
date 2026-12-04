@@ -1,7 +1,15 @@
+export const STORAGE_KEY_PATTERN = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$/i;
+
+export function assertValidStorageKey(key: string): void {
+  if (!STORAGE_KEY_PATTERN.test(key)) {
+    throw new Error(`Invalid storage key: ${key}`);
+  }
+}
+
 /**
- * Storage adapter abstraction for user-uploaded media. The local disk adapter is
- * the default; an S3-compatible adapter can be added by implementing this
- * interface and registering it in `createStorage`.
+ * Storage adapter abstraction for user-uploaded media. Built-in implementations
+ * include `LocalDiskStorage` (`STORAGE_DRIVER=local`) and `S3Storage`
+ * (`STORAGE_DRIVER=s3`, compatible with AWS S3, Cloudflare R2, MinIO, and GCS).
  */
 export interface StorageAdapter {
   /** Persist an object under `key` (e.g. `posts/<uuid>.webp`). */

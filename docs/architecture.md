@@ -23,7 +23,10 @@ flowchart LR
 
 ### Same-Origin Architecture
 
-The React SPA (`frontend/`) **only ever calls relative `/api/...` URLs** (`frontend/src/api.ts`). In production, the reverse proxy serves the static `frontend/dist` bundle at `/` and forwards `/api/*` to the Node.js backend. In local development, Vite's dev server proxy (`frontend/vite.config.ts`) mirrors this exact routing.
+The React SPA (`frontend/`) **only ever calls relative `/api/...` URLs** (`frontend/src/api.ts`).
+- **Reverse-proxy mode (Docker Compose / multi-host Linux):** Nginx serves the static `frontend/dist` bundle at `/` and forwards `/api/*` to the Node.js backend.
+- **Single-container mode (GCP Cloud Run / PaaS):** Setting `STATIC_DIR=/app/public` (configured by default in the root [`Dockerfile`](../Dockerfile)) lets Express serve the compiled SPA, immutable `/assets/*`, and SPA client-route fallback directly alongside `/api/*` on the same port.
+- **Local development:** Vite's dev server proxy (`frontend/vite.config.ts`) mirrors this exact routing.
 
 Benefits of this design:
 - **Zero CORS configuration** — the browser interacts with a single origin.
@@ -127,7 +130,7 @@ All uploaded images (post photos and cat avatars) pass through [`backend/src/lib
 
 ---
 
-## Storage Abstraction & S3-Compatible Backends
+## Storage Abstraction
 
 Media persistence is decoupled behind the `StorageAdapter` interface in [`backend/src/storage/types.ts`](../backend/src/storage/types.ts):
 
@@ -139,61 +142,35 @@ export interface StorageAdapter {
 }
 ```
 
-### Built-in Local Disk Adapter
+Both built-in drivers enforce the same strict storage key pattern (`^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$`) to prevent path traversal and malformed object keys.
 
-[`LocalDiskStorage`](../backend/src/storage/local.ts) is the default (`STORAGE_DRIVER=local`):
-- Strictly validates keys against `^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$` and verifies resolved paths remain inside `UPLOAD_DIR` to prevent path traversal.
+### Built-in Local Disk Adapter (`STORAGE_DRIVER=local`)
+
+[`LocalDiskStorage`](../backend/src/storage/local.ts) is the default for local development and single-host/VM deployments:
+- Verifies resolved paths remain inside `UPLOAD_DIR`.
 - Writes atomically via `<target>.tmp` followed by `fs.rename()`.
-- Exposes files through Express at `PUBLIC_UPLOAD_PATH` (default `/api/uploads`).
+- Serves files through Express at `PUBLIC_UPLOAD_PATH` (default `/api/uploads`) with 1-year `immutable` caching.
 
-### Adding an S3 / MinIO / Cloudflare R2 Adapter
+### Built-in S3-Compatible Adapter (`STORAGE_DRIVER=s3`)
 
-Because the database stores only object keys, migrating to S3-compatible object storage takes three steps:
+[`S3Storage`](../backend/src/storage/s3.ts) uses `@aws-sdk/client-s3` and works with **AWS S3, Cloudflare R2, Google Cloud Storage (S3 XML interoperability), MinIO, Garage, and DigitalOcean Spaces**:
+- Uploads processed WebP objects with `ContentType: image/webp` and `CacheControl: public, max-age=31536000, immutable`.
+- Handles `DeleteObject` idempotently (ignoring `NoSuchKey` / HTTP 404).
+- Supports custom `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, optional `S3_KEY_PREFIX`, and either static keys or the default AWS credential chain.
+- Automatically appends the `S3_PUBLIC_URL` origin (plus `blob:` for local upload previews) to Express's `helmet()` `Content-Security-Policy` `img-src` directive so browsers load remote media cleanly in single-container mode.
 
-1. **Implement `S3Storage`** in `backend/src/storage/s3.ts` using `@aws-sdk/client-s3`:
+See the [Configuration Reference](configuration.md#s3-compatible-storage-variables-storage_drivers3) for all S3 variables and provider examples.
 
-   ```ts
-   import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-   import type { StorageAdapter } from './types.js';
+### Migrating Existing Local Uploads to S3
 
-   export class S3Storage implements StorageAdapter {
-     private readonly client: S3Client;
+Because the database stores only object keys (`posts/<uuid>.webp`, `avatars/<uuid>.webp`), migrating from `local` to `s3` requires **zero database changes**:
 
-     constructor(
-       private readonly bucket: string,
-       private readonly publicBaseUrl: string,
-       options: { region: string; endpoint?: string; forcePathStyle?: boolean },
-     ) {
-       this.client = new S3Client(options);
-     }
-
-     async put(key: string, data: Buffer, contentType: string): Promise<void> {
-       await this.client.send(
-         new PutObjectCommand({
-           Bucket: this.bucket,
-           Key: key,
-           Body: data,
-           ContentType: contentType,
-           CacheControl: 'public, max-age=31536000, immutable',
-         }),
-       );
-     }
-
-     async delete(key: string): Promise<void> {
-       await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
-     }
-
-     publicUrl(key: string): string {
-       return `${this.publicBaseUrl.replace(/\/+$/, '')}/${key}`;
-     }
-   }
+1. Sync your existing `UPLOAD_DIR` contents into your bucket preserving the exact relative keys (under `S3_KEY_PREFIX` if configured):
+   ```bash
+   aws s3 sync /var/lib/mirrifeed/uploads s3://<your-bucket>/ \
+     --cache-control "public, max-age=31536000, immutable"
    ```
-
-2. **Wire configuration & factory:**
-   - Extend `STORAGE_DRIVER` in [`backend/src/config.ts`](../backend/src/config.ts) to allow `'s3'` and validate S3 settings (bucket, region, endpoint, public base URL).
-   - Register `case 's3':` in `createStorage()` in [`backend/src/storage/index.ts`](../backend/src/storage/index.ts).
-
-3. **Copy existing objects:** Sync existing files from `UPLOAD_DIR` into your bucket preserving the exact relative keys (`posts/...`, `avatars/...`).
+2. Switch environment variables to `STORAGE_DRIVER=s3` with your `S3_*` settings and restart the backend.
 
 ---
 

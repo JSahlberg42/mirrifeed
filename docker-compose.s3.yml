@@ -1,0 +1,56 @@
+# Optional local S3 override (MinIO) for testing STORAGE_DRIVER=s3 completely offline.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.s3.yml up --build
+#   # App:           http://localhost:8080
+#   # MinIO console: http://localhost:9001  (minioadmin / minioadmin)
+#
+# Not for production: credentials and public bucket policy below are local-testing defaults.
+
+services:
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "${MIRRIFEED_MINIO_PORT:-9000}:9000"
+      - "${MIRRIFEED_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mc alias set local http://minio:9000 minioadmin minioadmin &&
+        mc mb --ignore-existing local/mirrifeed &&
+        mc anonymous set download local/mirrifeed
+
+  backend:
+    environment:
+      STORAGE_DRIVER: s3
+      S3_BUCKET: mirrifeed
+      S3_REGION: us-east-1
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: minioadmin
+      S3_FORCE_PATH_STYLE: "true"
+      S3_PUBLIC_URL: http://localhost:${MIRRIFEED_MINIO_PORT:-9000}/mirrifeed
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+
+volumes:
+  minio_data:

@@ -1,8 +1,9 @@
 # Full mirriFeed stack for local testing: PostgreSQL + migrations + API + nginx/SPA.
 #
-#   docker compose up --build        # then open http://localhost:8080
-#   docker compose down              # stop (data is kept in volumes)
-#   docker compose down -v           # stop and delete database + uploads
+#   docker compose up --build                                          # local disk uploads (http://localhost:8080)
+#   docker compose -f docker-compose.yml -f docker-compose.s3.yml up --build  # local S3 via MinIO
+#   docker compose down                                                # stop (data is kept in volumes)
+#   docker compose down -v                                             # stop and delete database + uploads
 #
 # Not for production as-is: credentials and JWT secret below are development defaults.
 
@@ -17,7 +18,16 @@ x-backend: &backend
     COOKIE_SECURE: "false"
     # Trust X-Forwarded-For from the nginx container (Docker private networks).
     TRUST_PROXY: uniquelocal
+    STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
     UPLOAD_DIR: /var/lib/mirrifeed/uploads
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_ENDPOINT: ${S3_ENDPOINT:-}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+    S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+    S3_KEY_PREFIX: ${S3_KEY_PREFIX:-}
     MAX_UPLOAD_MB: "10"
     BCRYPT_ROUNDS: "10"
 

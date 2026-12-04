@@ -105,3 +105,6 @@ jobs:
 
       - name: Build frontend image
         run: docker build --tag mirrifeed-frontend:ci ./frontend
+
+      - name: Build all-in-one Cloud Run image
+        run: docker build --tag mirrifeed-allinone:ci .

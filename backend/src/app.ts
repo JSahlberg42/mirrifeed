@@ -1,3 +1,4 @@
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type ErrorRequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -18,7 +19,20 @@ export function createApp(ctx: AppContext): express.Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
-  app.use(helmet());
+
+  const imgSrc = ["'self'", 'data:', 'blob:'];
+  if (config.storageDriver === 's3' && config.s3) {
+    imgSrc.push(new URL(config.s3.publicUrl).origin);
+  }
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          imgSrc,
+        },
+      },
+    }),
+  );
 
   const api = express.Router();
 
@@ -63,6 +77,39 @@ export function createApp(ctx: AppContext): express.Express {
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found', 'not_found')));
 
   app.use('/api', api);
+
+  if (config.staticDir) {
+    const assetsDir = path.join(config.staticDir, 'assets');
+    const indexHtml = path.join(config.staticDir, 'index.html');
+
+    // Hashed Vite assets never change and must 404 (not serve index.html) when missing.
+    app.use(
+      '/assets',
+      express.static(assetsDir, {
+        index: false,
+        dotfiles: 'deny',
+        fallthrough: false,
+        immutable: true,
+        maxAge: '365d',
+      }),
+    );
+
+    // Other static files (e.g. favicon.svg); index.html is handled below with no-cache.
+    app.use(
+      express.static(config.staticDir, {
+        index: false,
+        dotfiles: 'deny',
+      }),
+    );
+
+    // SPA client-side routes fall back to index.html (never for /api/*).
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      if (req.path === '/api' || req.path.startsWith('/api/')) return next();
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexHtml);
+    });
+  }
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     if (err instanceof HttpError) {
