@@ -158,4 +158,4 @@ vite.config.ts.timestamp-*
 
 # mirriFeed
 uploads/
-!.env.example
+.DS_Store

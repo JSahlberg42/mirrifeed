@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability
+    url: https://github.com/JSahlberg42/mirrifeed/security/advisories/new
+    about: Privately report a security vulnerability instead of opening a public issue.
+  - name: Documentation
+    url: https://github.com/JSahlberg42/mirrifeed/tree/main/docs
+    about: Check the API, architecture, configuration, development, and deployment guides first.
